@@ -7,8 +7,8 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from oura import webhooks  # noqa: E402
-from oura.errors import OuraError  # noqa: E402
+from ourapayment import webhooks  # noqa: E402
+from ourapayment.errors import OuraError  # noqa: E402
 
 SECRET = "whsec_test_secret_key_123456789"
 
@@ -62,3 +62,14 @@ class WebhookTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RotationTests(unittest.TestCase):
+    def test_any_matching_v1_is_accepted(self):
+        payload = '{"id":"evt_2"}'
+        ts = int(time.time())
+        good = sign(payload, ts).split("v1=")[1]
+        other = sign(payload, ts, "whsec_other").split("v1=")[1]
+        self.assertTrue(webhooks.verify(payload, f"t={ts},v1={other},v1={good}", SECRET))
+        self.assertTrue(webhooks.verify(payload, f"t={ts},v1={good},v1={other}", SECRET))
+        self.assertFalse(webhooks.verify(payload, f"t={ts},v1={other}", SECRET))

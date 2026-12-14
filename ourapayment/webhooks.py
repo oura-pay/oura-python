@@ -9,12 +9,17 @@ DEFAULT_TOLERANCE_SECONDS = 300
 
 
 def _parse_signature_header(header):
-    parts = {}
+    """``t=<unix>,v1=<hex>[,v1=<hex>...]``: one v1 per secret while a secret is being rotated."""
+    timestamp, signatures = "", []
     for segment in header.split(","):
         if "=" in segment:
             key, value = segment.split("=", 1)
-            parts[key.strip()] = value.strip()
-    return parts
+            key, value = key.strip(), value.strip()
+            if key == "t":
+                timestamp = value
+            elif key == "v1" and value:
+                signatures.append(value)
+    return timestamp, signatures
 
 
 def _expected_signature(payload, secret, timestamp):
@@ -34,20 +39,19 @@ def verify(payload, signature_header, secret, tolerance=DEFAULT_TOLERANCE_SECOND
     if isinstance(payload, bytes):
         payload = payload.decode("utf-8")
 
-    parts = _parse_signature_header(signature_header)
-    presented = parts.get("v1", "")
+    raw_timestamp, signatures = _parse_signature_header(signature_header)
     try:
-        timestamp = int(parts.get("t", ""))
+        timestamp = int(raw_timestamp)
     except ValueError:
         return False
-    if not timestamp or not presented:
+    if not timestamp or not signatures:
         return False
 
     if abs(int(time.time()) - timestamp) > tolerance:
         return False
 
     expected = _expected_signature(payload, secret, timestamp)
-    return hmac.compare_digest(presented, expected)
+    return any(hmac.compare_digest(sig, expected) for sig in signatures)
 
 
 def construct_event(payload, signature_header, secret, tolerance=DEFAULT_TOLERANCE_SECONDS):

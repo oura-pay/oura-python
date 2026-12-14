@@ -7,7 +7,7 @@ import uuid
 
 from .errors import OuraError
 
-DEFAULT_BASE_URL = "https://api.oura.com"
+DEFAULT_BASE_URL = "https://api.ourapayment.com"
 _VERSION = "0.1.0"
 
 
@@ -16,7 +16,12 @@ class _Payments:
         self._client = client
 
     def create(self, params, idempotency_key=None):
-        """Create a payment. Auto-generates a UUID Idempotency-Key if omitted."""
+        """Create a payment, then send the customer to its ``checkout_url``.
+
+        ``params``: ``amount`` (paisa), ``methods`` (``esewa``, ``khalti``, ``fonepay``) and optional
+        ``currency``, ``reference``, ``description``, ``metadata``, ``return_url``, ``expires_in``.
+        A random Idempotency-Key is generated if you don't pass one (e.g. your order ID).
+        """
         return self._client._request(
             "POST",
             "/v1/payments",
@@ -28,6 +33,7 @@ class _Payments:
         return self._client._request("GET", f"/v1/payments/{urllib.parse.quote(payment_id)}")
 
     def list(self, limit=None, starting_after=None):
+        """One page: ``{"data": [...], "has_more": bool}``. Pass the last ID as ``starting_after``."""
         query = {}
         if limit is not None:
             query["limit"] = limit
@@ -36,17 +42,38 @@ class _Payments:
         return self._client._request("GET", "/v1/payments", query=query)
 
     def cancel(self, payment_id):
+        """Cancel a payment that is not paid yet (status ``created`` or ``pending``)."""
         return self._client._request(
             "POST", f"/v1/payments/{urllib.parse.quote(payment_id)}/cancel"
         )
 
 
+class _Refunds:
+    def __init__(self, client):
+        self._client = client
+
+    def create(self, payment_id, amount, reason=None, idempotency_key=None):
+        """Refund part or all of a succeeded payment (amount in paisa)."""
+        body = {"amount": amount}
+        if reason is not None:
+            body["reason"] = reason
+        return self._client._request(
+            "POST",
+            f"/v1/payments/{urllib.parse.quote(payment_id)}/refunds",
+            body=body,
+            idempotency_key=idempotency_key or str(uuid.uuid4()),
+        )
+
+    def list(self, payment_id):
+        return self._client._request("GET", f"/v1/payments/{urllib.parse.quote(payment_id)}/refunds")
+
+
 class Oura:
-    """Server-side Oura client. Holds your secret key — never use in a browser."""
+    """Server-side client. Holds your secret key: never use it in a browser."""
 
     def __init__(self, api_key, base_url=None, timeout=30, max_retries=2):
         if not api_key or not isinstance(api_key, str):
-            raise OuraError("VALIDATION_ERROR", "An Oura API key is required", 0)
+            raise OuraError("VALIDATION_ERROR", "An API key (sk_test_... or sk_live_...) is required", 0)
         self._api_key = api_key
         base = (base_url or DEFAULT_BASE_URL).rstrip("/")
         if not base.startswith("https://") and not base.startswith(
@@ -57,9 +84,7 @@ class Oura:
         self._timeout = timeout
         self._max_retries = max_retries
         self.payments = _Payments(self)
-
-    def balance(self):
-        return self._request("GET", "/v1/merchants/me/balance")
+        self.refunds = _Refunds(self)
 
     def _request(self, method, path, query=None, body=None, idempotency_key=None):
         url = self._base_url + path
@@ -70,13 +95,15 @@ class Oura:
         headers = {
             "Authorization": f"Bearer {self._api_key}",
             "Accept": "application/json",
-            "User-Agent": f"oura-python/{_VERSION}",
+            "User-Agent": f"ourapayment-python/{_VERSION}",
         }
         if data is not None:
             headers["Content-Type"] = "application/json"
         if idempotency_key:
             headers["Idempotency-Key"] = idempotency_key
 
+        # Retrying is safe only when the server can tell a retry from a new request.
+        retryable = method == "GET" or bool(idempotency_key)
         last_err = None
         for attempt in range(self._max_retries + 1):
             request = urllib.request.Request(url, data=data, headers=headers, method=method)
@@ -87,7 +114,7 @@ class Oura:
             except urllib.error.HTTPError as e:
                 text = e.read().decode("utf-8", errors="replace")
                 err = _to_oura_error(e.code, text, e.headers.get("x-request-id"))
-                if e.code == 429 or e.code >= 500:
+                if retryable and (e.code == 429 or e.code >= 500):
                     if attempt < self._max_retries:
                         last_err = err
                         time.sleep(_backoff(attempt))
@@ -95,7 +122,7 @@ class Oura:
                 raise err
             except urllib.error.URLError as e:
                 last_err = OuraError("CONNECTION_ERROR", str(e.reason), 0)
-                if attempt < self._max_retries:
+                if retryable and attempt < self._max_retries:
                     time.sleep(_backoff(attempt))
                     continue
                 raise last_err

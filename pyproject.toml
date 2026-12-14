@@ -1,16 +1,29 @@
 [build-system]
-requires = ["setuptools>=61"]
+requires = ["setuptools>=69"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "oura"
+name = "ourapayment"
 version = "0.1.0"
-description = "Official Oura payment gateway SDK for Python"
+description = "Python SDK for OuraPayment: take eSewa, Khalti and Fonepay payments in Nepal."
 readme = "README.md"
-requires-python = ">=3.8"
+requires-python = ">=3.9"
 license = { text = "MIT" }
-keywords = ["oura", "payments", "nepal", "esewa", "khalti", "payment-gateway"]
+authors = [{ name = "OuraPayment", email = "contact@ourapayment.com" }]
+keywords = ["ourapayment", "payments", "nepal", "esewa", "khalti", "fonepay", "payment-gateway"]
+classifiers = [
+  "License :: OSI Approved :: MIT License",
+  "Programming Language :: Python :: 3",
+  "Operating System :: OS Independent",
+  "Topic :: Office/Business :: Financial",
+]
 dependencies = []
 
+[project.urls]
+Homepage = "https://ourapayment.com"
+Documentation = "https://docs.ourapayment.com/sdks/python/"
+Source = "https://github.com/oura-pay/oura-python"
+Issues = "https://github.com/oura-pay/oura-python/issues"
+
 [tool.setuptools.packages.find]
-include = ["oura*"]
+include = ["ourapayment*"]
